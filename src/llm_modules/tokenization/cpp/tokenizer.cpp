@@ -1,0 +1,164 @@
+// tokenizer.cpp
+#include <unordered_map>
+#include <map>
+#include <vector>
+#include <string>
+#include <numeric>
+#include <fstream>
+#include <iostream>
+
+#include "tokenizer.hpp"
+
+// Default constructor uses a standard 255 vocabulary with no merges
+Tokenizer::Tokenizer() {
+    vocab.resize(256);
+    std::iota(vocab.begin(), vocab.end(), 0);
+
+    starts.resize(257);
+    std::iota(starts.begin(), starts.end(), 0);
+
+    // Add the EOS token
+    vocab.insert(vocab.end(), EOS_STRING.begin(), EOS_STRING.end());
+
+    starts.emplace_back(vocab.size());
+}
+
+
+std::vector<Token> Tokenizer::encode(const std::string& text) {
+    std::vector<Token> tokens(text.begin(), text.end());
+    for (const auto& p: merges){
+        _merge(p, tokens);
+    }
+    return tokens;
+}
+
+std::string Tokenizer::decode(const std::vector<Token>& tokens) {
+    // Pre-allocation for performance
+    size_t total_length{0};
+    for (Token t : tokens){
+        total_length += (starts[t + 1] - starts[t]);
+    }
+    std::vector<uint8_t> output;
+    output.reserve(total_length);
+
+    for (Token t : tokens){
+        output.insert(output.end(),
+                      vocab.begin() + starts[t],
+                      vocab.begin() + starts[t+1]);
+    }
+
+    return std::string(output.begin(), output.end());
+}
+
+void Tokenizer::_add_merge(TokenPair pair, Token id){
+    merges[pair] = id;
+    // Get the bytes for the first part of the pair
+    auto first_start = vocab.begin() + starts[pair.first];
+    auto first_end = vocab.begin() + starts[pair.first + 1];
+
+    auto second_start = vocab.begin() + starts[pair.second];
+    auto second_end = vocab.begin() + starts[pair.second + 1];
+
+    vocab.insert(vocab.end(), first_start, first_end);
+    vocab.insert(vocab.end(), second_start, second_end);
+
+    starts.push_back(vocab.size());
+}
+
+void Tokenizer::_merge(std::pair<TokenPair, Token> pair, std::vector<Token>& tokens){
+    size_t outer{0};
+    size_t inner{0};
+
+    size_t n{tokens.size()};
+    while (outer < n){
+        if (outer == n - 1){
+            tokens[inner++] = tokens[outer++];
+            break;
+        }
+        if (TokenPair(tokens[outer], tokens[outer+1]) == pair.first){
+            tokens[inner++] = pair.second;
+            outer += 2;
+        } else {
+            tokens[inner++] = tokens[outer++];
+        }
+    }
+    tokens.erase(tokens.begin() + inner, tokens.end()); 
+}
+// ------------------- Save & Load -------------------
+void Tokenizer::save(const std::string& filePath) {
+    std::ofstream os(filePath, std::ios::binary);
+
+    size_t vocab_size = vocab.size();
+    size_t starts_size = starts.size();
+    size_t merges_size = merges.size();
+
+    // use the write function to write data
+    std::string header = "tokenizer v0.1";
+    size_t header_len = header.size();
+
+    os.write(reinterpret_cast<const char*>(&header_len), sizeof(size_t));
+    os.write(reinterpret_cast<const char*>(header.data()), header.size());
+    os.write(reinterpret_cast<const char*>(&vocab_size), sizeof(size_t));
+    os.write(reinterpret_cast<const char*>(&starts_size), sizeof(size_t));
+    os.write(reinterpret_cast<const char*>(&merges_size), sizeof(size_t));
+
+    // Write the content
+    os.write(reinterpret_cast<const char*>(vocab.data()), sizeof(uint8_t) * vocab_size);
+    os.write(reinterpret_cast<const char*>(starts.data()), sizeof(size_t) * starts_size);
+
+    // Write the merges
+    for (const auto& p: merges){
+        os.write(reinterpret_cast<const char*>(&p.first.first), sizeof(Token));
+        os.write(reinterpret_cast<const char*>(&p.first.second), sizeof(Token));
+        os.write(reinterpret_cast<const char*>(&p.second), sizeof(Token));
+    }
+}
+
+void Tokenizer::load(const std::string& filePath) {
+    merges.clear();
+
+    std::ifstream is(filePath, std::ios::binary);
+
+    if (!is){
+        throw std::runtime_error("Could not open file: " + filePath);
+    }
+
+    // 
+    size_t header_size;
+    is.read(reinterpret_cast<char*>(&header_size), sizeof(header_size));
+    std::string header;
+    header.resize(header_size);
+    is.read(reinterpret_cast<char*>(&header[0]), header_size);
+    std::cout << header << std::endl;
+
+    // read the sizes of the data structures
+    size_t vocab_size;
+    size_t starts_size;
+    size_t merges_size;
+
+    is.read(reinterpret_cast<char*>(&vocab_size), sizeof(size_t));
+    is.read(reinterpret_cast<char*>(&starts_size), sizeof(size_t));
+    is.read(reinterpret_cast<char*>(&merges_size), sizeof(size_t));
+
+    vocab.resize(vocab_size );
+    starts.resize(starts_size);
+    
+    is.read(reinterpret_cast<char*>(vocab.data()), sizeof(uint8_t) * vocab_size);
+    is.read(reinterpret_cast<char*>(starts.data()), sizeof(size_t) * starts_size); 
+
+    Token id1;
+    Token id2;
+    Token id3;
+    for (size_t i{0}; i < merges_size; i++) {
+        is.read(reinterpret_cast<char*>(&id1), sizeof(Token));
+        is.read(reinterpret_cast<char*>(&id2), sizeof(Token));
+        is.read(reinterpret_cast<char*>(&id3), sizeof(Token));
+
+        merges[{id1,id2}] = id3;        
+    }
+
+    // Check if file is empty
+    if (is.peek() != std::ifstream::traits_type::eof()){
+        std::cout << "Warning: File contains trailing unexpected data!" << std::endl;
+    }
+}
