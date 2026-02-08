@@ -19,6 +19,9 @@ public:
 
     Tokenizer(const std::string& fileName) { load(fileName); };
 
+    // Copy constructor
+    Tokenizer(const Tokenizer& other);
+
     std::vector<Token> encode(const std::string& text);
 
     std::string decode(const std::vector<Token>& tokens);

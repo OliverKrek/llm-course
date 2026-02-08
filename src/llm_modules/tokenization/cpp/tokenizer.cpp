@@ -6,6 +6,8 @@
 #include <numeric>
 #include <fstream>
 #include <iostream>
+#include <filesystem>
+#include <cstdio>
 
 #include "tokenizer.hpp"
 
@@ -23,6 +25,12 @@ Tokenizer::Tokenizer() {
     starts.emplace_back(vocab.size());
 }
 
+Tokenizer::Tokenizer(const Tokenizer& other){
+    // copy the vectors
+    vocab = other.vocab;
+    starts = other.starts;
+    merges = other.merges;
+}
 
 std::vector<Token> Tokenizer::encode(const std::string& text) {
     std::vector<Token> tokens(text.begin(), text.end());
@@ -86,32 +94,50 @@ void Tokenizer::_merge(std::pair<TokenPair, Token> pair, std::vector<Token>& tok
 }
 // ------------------- Save & Load -------------------
 void Tokenizer::save(const std::string& filePath) {
-    std::ofstream os(filePath, std::ios::binary);
+    std::string tempPath = filePath + ".tmp";
 
-    size_t vocab_size = vocab.size();
-    size_t starts_size = starts.size();
-    size_t merges_size = merges.size();
+    {
+        std::ofstream os(filePath, std::ios::binary);
 
-    // use the write function to write data
-    std::string header = "tokenizer v0.1";
-    size_t header_len = header.size();
+        if (!os.is_open()){
+            throw std::runtime_error("Could not open file: " + filePath);
+        }
 
-    os.write(reinterpret_cast<const char*>(&header_len), sizeof(size_t));
-    os.write(reinterpret_cast<const char*>(header.data()), header.size());
-    os.write(reinterpret_cast<const char*>(&vocab_size), sizeof(size_t));
-    os.write(reinterpret_cast<const char*>(&starts_size), sizeof(size_t));
-    os.write(reinterpret_cast<const char*>(&merges_size), sizeof(size_t));
+        // Enable exceptions on the stream so no permanent checking of the bits
+        os.exceptions(std::ios::failbit | std::ios::badbit);
 
-    // Write the content
-    os.write(reinterpret_cast<const char*>(vocab.data()), sizeof(uint8_t) * vocab_size);
-    os.write(reinterpret_cast<const char*>(starts.data()), sizeof(size_t) * starts_size);
+        try {
+            size_t vocab_size = vocab.size();
+            size_t starts_size = starts.size();
+            size_t merges_size = merges.size();
 
-    // Write the merges
-    for (const auto& p: merges){
-        os.write(reinterpret_cast<const char*>(&p.first.first), sizeof(Token));
-        os.write(reinterpret_cast<const char*>(&p.first.second), sizeof(Token));
-        os.write(reinterpret_cast<const char*>(&p.second), sizeof(Token));
+            std::string header = "tokenizer v0.1";
+            size_t header_len = header.size();
+
+            os.write(reinterpret_cast<const char*>(&header_len), sizeof(size_t));
+            os.write(reinterpret_cast<const char*>(header.data()), header.size());
+            os.write(reinterpret_cast<const char*>(&vocab_size), sizeof(size_t));
+            os.write(reinterpret_cast<const char*>(&starts_size), sizeof(size_t));
+            os.write(reinterpret_cast<const char*>(&merges_size), sizeof(size_t));
+
+            os.write(reinterpret_cast<const char*>(vocab.data()), sizeof(uint8_t) * vocab_size);
+            os.write(reinterpret_cast<const char*>(starts.data()), sizeof(size_t) * starts_size);
+
+            for (const auto& [pair, result]: merges){
+                os.write(reinterpret_cast<const char*>(&pair.first), sizeof(Token));
+                os.write(reinterpret_cast<const char*>(&pair.second), sizeof(Token));
+                os.write(reinterpret_cast<const char*>(&result), sizeof(Token));
+            }
+
+            os.close();
+        } catch (const std::ios_base::failure& e) {
+            os.close();
+            std::filesystem::remove(tempPath);
+            throw std::runtime_error("Disk write failed: " + std::string(e.what()));
+        }
     }
+
+    std::filesystem::rename(tempPath, filePath);
 }
 
 void Tokenizer::load(const std::string& filePath) {
