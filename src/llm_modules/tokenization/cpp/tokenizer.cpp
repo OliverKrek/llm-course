@@ -99,7 +99,7 @@ void Tokenizer::save(const std::string& filePath) {
     {
         std::ofstream os(filePath, std::ios::binary);
 
-        if (!os.is_open()){
+        if (!os){
             throw std::runtime_error("Could not open file: " + filePath);
         }
 
@@ -141,50 +141,65 @@ void Tokenizer::save(const std::string& filePath) {
 }
 
 void Tokenizer::load(const std::string& filePath) {
-    merges.clear();
-
     std::ifstream is(filePath, std::ios::binary);
 
     if (!is){
         throw std::runtime_error("Could not open file: " + filePath);
     }
 
-    // 
-    size_t header_size;
-    is.read(reinterpret_cast<char*>(&header_size), sizeof(header_size));
-    std::string header;
-    header.resize(header_size);
-    is.read(reinterpret_cast<char*>(&header[0]), header_size);
-    std::cout << header << std::endl;
+    // We use temporary vectors and maps to make sure data is copied properly
+    std::vector<uint8_t> vocab_tmp;
+    std::vector<size_t> starts_tmp;
+    std::map<TokenPair, Token> merges_tmp;
 
-    // read the sizes of the data structures
-    size_t vocab_size;
-    size_t starts_size;
-    size_t merges_size;
+    // Enable exceptions for the input stream to have proper error handling
+    is.exceptions(std::ios::failbit | std::ios::badbit);
 
-    is.read(reinterpret_cast<char*>(&vocab_size), sizeof(size_t));
-    is.read(reinterpret_cast<char*>(&starts_size), sizeof(size_t));
-    is.read(reinterpret_cast<char*>(&merges_size), sizeof(size_t));
+    try {
+        size_t header_size;
+        is.read(reinterpret_cast<char*>(&header_size), sizeof(header_size));
+        std::string header;
+        header.resize(header_size);
+        is.read(reinterpret_cast<char*>(&header[0]), header_size);
+        std::cout << header << std::endl;
 
-    vocab.resize(vocab_size );
-    starts.resize(starts_size);
-    
-    is.read(reinterpret_cast<char*>(vocab.data()), sizeof(uint8_t) * vocab_size);
-    is.read(reinterpret_cast<char*>(starts.data()), sizeof(size_t) * starts_size); 
+        // read the sizes of the data structures
+        size_t vocab_size;
+        size_t starts_size;
+        size_t merges_size;
 
-    Token id1;
-    Token id2;
-    Token id3;
-    for (size_t i{0}; i < merges_size; i++) {
-        is.read(reinterpret_cast<char*>(&id1), sizeof(Token));
-        is.read(reinterpret_cast<char*>(&id2), sizeof(Token));
-        is.read(reinterpret_cast<char*>(&id3), sizeof(Token));
+        is.read(reinterpret_cast<char*>(&vocab_size), sizeof(size_t));
+        is.read(reinterpret_cast<char*>(&starts_size), sizeof(size_t));
+        is.read(reinterpret_cast<char*>(&merges_size), sizeof(size_t));
 
-        merges[{id1,id2}] = id3;        
+        vocab_tmp.resize(vocab_size );
+        starts_tmp.resize(starts_size);
+        
+        is.read(reinterpret_cast<char*>(vocab_tmp.data()), sizeof(uint8_t) * vocab_size);
+        is.read(reinterpret_cast<char*>(starts_tmp.data()), sizeof(size_t) * starts_size); 
+
+        Token id1;
+        Token id2;
+        Token id3;
+        for (size_t i{0}; i < merges_size; i++) {
+            is.read(reinterpret_cast<char*>(&id1), sizeof(Token));
+            is.read(reinterpret_cast<char*>(&id2), sizeof(Token));
+            is.read(reinterpret_cast<char*>(&id3), sizeof(Token));
+
+            merges_tmp[{id1,id2}] = id3;        
+        }
+
+        // Check if file is empty
+        if (is.peek() != std::ifstream::traits_type::eof()){
+            std::cout << "Warning: File contains trailing unexpected data!" << std::endl;
+        }
+
+    } catch (const std::ios_base::failure& e) {
+        throw std::runtime_error("Disk read failed: " + std::string(e.what()));
     }
 
-    // Check if file is empty
-    if (is.peek() != std::ifstream::traits_type::eof()){
-        std::cout << "Warning: File contains trailing unexpected data!" << std::endl;
-    }
+    // Move the tmp data to the appropriate interal variable
+    vocab = std::move(vocab_tmp);
+    starts = std::move(starts_tmp);
+    merges = std::move(merges_tmp);
 }
